@@ -288,7 +288,8 @@ test('Apply sends the change to the single listed agent', async () => {
 test('with no agent running, Apply says so in words and points to Start agent & apply', async () => {
   const h = mockHost({ requests: { 'changes.get': () => snapshot }, results: { 'agents.list': () => ({ agents: [] }) } })
   const view = await mount(panel, { host: h })
-  assert.ok(view.find({ text: 'No agent running in this worktree. Start one, or use Start agent & apply.' }))
+  // Said once for the board, not under every card.
+  assert.equal(view.findAll({ text: 'No agent running in this worktree. Start one, or use Start agent & apply.' }).length, 1)
   assert.equal(view.findAll({ text: 'Start agent & apply' }).length, 2)
   assert.deepEqual(view.errors, [])
   await view.unmount()

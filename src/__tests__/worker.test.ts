@@ -336,6 +336,8 @@ test('apply from main sends a sibling change to the agent here, told to work in 
   const [sent] = host.callsOf('terminal.sendText') as { terminalId: string; text: string }[]
   assert.equal(sent?.terminalId, 't1')
   assert.match(sent?.text ?? '', /^\/opsx:apply alpha .*\/p\/omrs-v3 \(branch v3\).*never in this checkout/)
+  // The change folder is named in full, and a same-named copy here is ruled out.
+  assert.match(sent?.text ?? '', /\/p\/omrs-v3\/openspec\/changes\/alpha\b.*not this checkout's openspec\/changes\/alpha/)
   // A change of the focused worktree names no other folder.
   assert.equal(applyCommand('claude', 'x').includes('checkout'), false)
   await worker.deactivate()

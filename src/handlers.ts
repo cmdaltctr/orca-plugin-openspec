@@ -37,10 +37,11 @@ export interface Elsewhere {
 export function applyCommand(agentKind: string | null, changeName: string, task?: string, elsewhere?: Elsewhere): string {
   const command = agentKind?.toLowerCase().includes('claude') ? '/opsx:apply' : '/opsx-apply'
   const scope = task ? ` Do only this task, then tick it in tasks.md: "${task}".` : ''
+  // The slash command looks for the change in this checkout, which often has a same-named copy, so the full path comes first.
   const where = elsewhere
-    ? ` This change lives in another worktree: ${elsewhere.path} (branch ${elsewhere.branch ?? 'none'}). Do all reading, edits, openspec commands, tests and commits in that folder, never in this checkout.`
+    ? ` The change is ${elsewhere.path}/openspec/changes/${changeName}, not this checkout's openspec/changes/${changeName}. This change lives in another worktree: ${elsewhere.path} (branch ${elsewhere.branch ?? 'none'}). Do all reading, edits, openspec commands, tests and commits in that folder, never in this checkout.`
     : ''
-  return `${command} ${changeName}${scope}${where} ${MEMORY_NOTE}`
+  return `${command} ${changeName}${where}${scope} ${MEMORY_NOTE}`
 }
 
 /** Orca names the machine it runs on `local`; SSH and paired hosts have other ids. */
@@ -232,7 +233,11 @@ export function register(orca: OrcaWorkerApi, io: Io): void {
       return { sent: false, message: 'That agent terminal is gone' }
     }
     // A sibling's change goes to an agent here, told to work in the sibling's folder.
-    const elsewhere = view.focused ? undefined : { path: paths.get(workspaceId) ?? view.folder, branch: view.branch }
+    const siblingPath = paths.get(workspaceId)
+    if (!view.focused && !siblingPath) {
+      return { sent: false, message: 'The folder of that worktree is not known' }
+    }
+    const elsewhere = view.focused || !siblingPath ? undefined : { path: siblingPath, branch: view.branch }
     const text = applyCommand(agent.agent, changeName, task, elsewhere)
     const { accepted } = await orca.host.call('terminal.sendText', { terminalId, text, enter: true })
     return { sent: accepted, message: accepted ? `Sent ${text}` : 'Orca did not accept the text' }
@@ -241,7 +246,7 @@ export function register(orca: OrcaWorkerApi, io: Io): void {
   /** Each agent kind of Orca's session history once, newest first. Orca lists no installed agents, so history stands in for them. */
   async function knownAgents(): Promise<string[]> {
     const { sessions } = await orca.host.call('agent.listSessions')
-    return [...new Set(sessions.map((s) => s.agent))]
+    return [...new Set(sessions.map((s) => s.agent).filter(Boolean))]
   }
 
   orca.panels.handle('agents.known', async () => {

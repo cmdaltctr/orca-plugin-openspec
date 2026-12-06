@@ -119,6 +119,8 @@ async function launch(view: WorkspaceView, change: ChangeRow, agent: string): Pr
     set(notice, result.message)
     if (result.sent) {
       set(launchOpen, '')
+      // A new agent here makes Apply usable; agent.status.changed may come later.
+      void loadAgents()
     }
   } catch (error) {
     set(notice, error instanceof Error ? error.message : String(error))
@@ -240,13 +242,24 @@ function AgentSelect() {
 
 /** Why Apply is off, in words shown under it (Orca shows no tooltip on a disabled button); null when it can run. */
 function applyBlocker(change: ChangeRow): string | null {
-  if (!isActive(change)) {
-    return 'Only a Ready or In progress change can be applied.'
-  }
+  return isActive(change) ? agentBlocker() : 'Only a Ready or In progress change can be applied.'
+}
+
+/** Why no Apply can run, whatever the change: the same for every card, so the board says it once. */
+function agentBlocker(): string | null {
   if (read(agentOptions).length === 0) {
     return 'No agent running in this worktree. Start one, or use Start agent & apply.'
   }
   return read(agentChoice) ? null : 'Pick an agent in Send to agent first.'
+}
+
+function AgentNote() {
+  const blocker = agentBlocker()
+  return blocker ? (
+    <Text muted size="xs">
+      {blocker}
+    </Text>
+  ) : null
 }
 
 function ApplyNote({ change }: { change: ChangeRow }) {
@@ -586,7 +599,6 @@ function ChangeCard({ view, change, showWorktree }: { view: WorkspaceView; chang
           {isActive(change) ? <ApplyButton view={view} change={change} label={view.focused ? 'Apply' : 'Apply from here'} /> : null}
           {isActive(change) ? <StartAgentButton view={view} change={change} /> : null}
         </Row>
-        {isActive(change) ? <ApplyNote change={change} /> : null}
         {isActive(change) ? <LaunchBox view={view} change={change} /> : null}
       </Stack>
   )
@@ -731,7 +743,7 @@ function summary(entries: Entry[], where = ''): string {
   return `${entries.length} changes${where} · ${done} of ${total} tasks complete`
 }
 
-/** Every change of the focused worktree and its siblings on one board. Apply works only on the focused one; Start agent & apply works on any. */
+/** Every change of the focused worktree and its siblings on one board. Apply, Apply from here and Start agent & apply work on any. */
 function AllBoard({ views }: { views: WorkspaceView[] }) {
   const all = entriesOf(views)
   // A worktree that has gone since it was picked falls back to every worktree.
@@ -869,6 +881,7 @@ export default function Panel() {
       {shown === 'all' ? (
         <>
           <AgentSelect />
+          <AgentNote />
           <AllBoard views={views} />
         </>
       ) : shown === 'archive' || shown === 'specs' ? (
@@ -917,6 +930,7 @@ function ScopedBoard({ current, views, view }: { current: ChangesSnapshot | null
     <>
       <WorktreeSelect views={views} view={view} />
       <AgentSelect />
+      <AgentNote />
       {view && !view.focused ? (
         <Text muted size="xs">Sibling worktree: Apply from here sends a change to the agent picked here, which works in this sibling's folder. Start agent & apply runs a new agent in the sibling.</Text>
       ) : null}
