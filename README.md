@@ -57,7 +57,8 @@ Needs Orca 1.4.259 or newer.
 - **Apply from here.** A sibling's Ready or In progress card has this button. It sends the change to
   the agent you picked in "Send to agent", which runs in the worktree you have open. The prompt names
   the sibling's folder and branch and tells the agent to do all reading, edits, openspec commands,
-  tests and commits in that folder, never in its own checkout. Use it to keep one orchestrating
+  tests and commits in that folder, never in its own checkout. It names the change folder in full,
+  because the checkout you have open often has a copy of the same change. Use it to keep one orchestrating
   agent in `main` while nothing runs in the `feat/*` worktree. The agent may ask for permission to
   work in a folder outside its own.
 - **Cards.** Every file of a change (proposal, design, tasks, specs) shows each `##` section in its own card.
@@ -68,8 +69,9 @@ Needs Orca 1.4.259 or newer.
   the whole change. Each card has its own Apply, which asks the agent to do only that task and tick it.
   The tab also has Start agent & apply for the whole change.
   The buttons always show. In a sibling, they send to the agent picked here, as Apply from here does.
-  When Apply cannot run (change not Ready or In progress, no agent running, no agent picked) the button is greyed out and the reason shows under it. Orca
-  shows no tooltip on a disabled button, so the reason is plain text.
+  When Apply cannot run (change not Ready or In progress, no agent running, no agent picked) the button is greyed out and the reason shows under it. On the
+  board the agent reason shows once, under Send to agent. Orca shows no tooltip on a disabled
+  button, so the reason is plain text.
   The plugin checks that the task is still an unticked line of `tasks.md` before it types anything.
 - **Archive and Specs tabs.** Next to "This worktree" sit two more tabs. "Archive" lists the folders of
   `openspec/changes/archive`, newest first. "Specs" lists the folders of `openspec/specs`. They show whether
