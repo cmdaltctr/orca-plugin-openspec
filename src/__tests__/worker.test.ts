@@ -183,11 +183,11 @@ test('apply types the command only for a ready or in-progress change of the focu
   assert.equal((await askTask('invented')).sent, false)
   assert.equal(host.callsOf('terminal.sendText').length, 1)
   assert.equal((await askTask('b')).sent, true)
-  assert.match(host.callsOf('terminal.sendText')[1]?.text ?? '', /^\/opsx:apply alpha .*"b".*omms:omms-memory/)
+  assert.match(host.callsOf('terminal.sendText')[1]?.text ?? '', /^\/opsx:apply alpha .*"b".*search project memory/)
   const [sent] = host.callsOf('terminal.sendText')
   assert.equal(sent?.terminalId, 't1')
   assert.equal(sent?.enter, true)
-  assert.match(sent?.text ?? '', /^\/opsx:apply alpha .*omms:omms-memory/)
+  assert.match(sent?.text ?? '', /^\/opsx:apply alpha .*search project memory/)
   await worker.deactivate()
 })
 
@@ -265,9 +265,86 @@ test('change.pin and change.order only write the file: the panel reload does the
   await worker.deactivate()
 })
 
-test('applyCommand picks the slash style of the agent and asks for omms memory', () => {
+/** Orca's session history, newest first: claude twice, so it is listed once. */
+const SESSIONS = ['claude', 'codex', 'claude', 'opencode'].map((agent, i) => ({
+  sessionId: `s${i}`,
+  agent,
+  title: 'x',
+  workspaceId: null,
+  hostId: 'local',
+  branch: null,
+  createdAt: null,
+  updatedAt: 100 - i,
+  messageCount: 1,
+  totalTokens: 1,
+  running: false
+}))
+
+const withHistory = (sessions: typeof SESSIONS) =>
+  mockHost({
+    results: {
+      'workspace.readContext': () => ({ branch: 'main', displayName: 'omrs', terminals: [] }),
+      'workspace.list': () => ({ workspaces: WORKSPACES, truncated: false }),
+      'agent.listSessions': () => ({ sessions, truncated: false }),
+      'agent.launch': () => ({ terminalId: 't-new' })
+    }
+  })
+
+test('agents.known lists each agent of Orca session history once, newest first', async () => {
+  const worker = await mount(withHistory(SESSIONS))
+  assert.deepEqual((await worker.request('agents.known')).agents, ['claude', 'codex', 'opencode'])
+  const empty = await mount(withHistory([]))
+  assert.deepEqual((await empty.request('agents.known')).agents, [])
+  await worker.deactivate()
+  await empty.deactivate()
+})
+
+test('change.launch starts a used agent in the change worktree, a sibling too, with the apply prompt', async () => {
+  // Focused on main; alpha is in progress in the sibling omrs-v3. Earlier tests saved its tasks as done, so start from disk.
+  for (const path of Object.keys(written)) {
+    delete written[path]
+  }
+  const host = withHistory(SESSIONS)
+  const worker = await mount(host)
+  await worker.request('changes.get')
+  const launch = (workspaceId: string, changeName: string, agent: string) => worker.request('change.launch', { workspaceId, changeName, agent })
+  // A planning change, an unlisted change, another project and an agent never used are refused.
+  assert.equal((await launch('w-main', 'main-only', 'claude')).sent, false)
+  assert.equal((await launch('w-v3', 'nope', 'claude')).sent, false)
+  assert.equal((await launch('w-other', 'secret', 'claude')).sent, false)
+  assert.equal((await launch('w-v3', 'alpha', 'gemini')).sent, false)
+  assert.equal(host.callsOf('agent.launch').length, 0)
+  const result = await launch('w-v3', 'alpha', 'codex')
+  assert.equal(result.sent, true)
+  const [started] = host.callsOf('agent.launch') as { workspaceId: string; agent: string; prompt: string }[]
+  assert.equal(started?.workspaceId, 'w-v3')
+  assert.equal(started?.agent, 'codex')
+  assert.match(started?.prompt ?? '', /^\/opsx-apply alpha .*search project memory/)
+  await worker.deactivate()
+})
+
+test('apply from main sends a sibling change to the agent here, told to work in the sibling folder', async () => {
+  for (const path of Object.keys(written)) {
+    delete written[path]
+  }
+  // Focused on main; alpha is in progress in the sibling omrs-v3; t1 is an agent in main.
+  const host = focus('main', 'omrs')
+  const worker = await mount(host)
+  await worker.request('changes.get')
+  assert.equal((await worker.request('change.apply', { workspaceId: 'w-other', changeName: 'secret', terminalId: 't1' })).sent, false)
+  assert.equal((await worker.request('change.apply', { workspaceId: 'w-v3', changeName: 'alpha', terminalId: 't1' })).sent, true)
+  const [sent] = host.callsOf('terminal.sendText') as { terminalId: string; text: string }[]
+  assert.equal(sent?.terminalId, 't1')
+  assert.match(sent?.text ?? '', /^\/opsx:apply alpha .*\/p\/omrs-v3 \(branch v3\).*never in this checkout/)
+  // A change of the focused worktree names no other folder.
+  assert.equal(applyCommand('claude', 'x').includes('checkout'), false)
+  await worker.deactivate()
+})
+
+test('applyCommand picks the slash style of the agent and asks for project memory', () => {
   assert.match(applyCommand('claude', 'x'), /^\/opsx:apply x /)
   assert.match(applyCommand('opencode', 'x'), /^\/opsx-apply x /)
   assert.match(applyCommand(null, 'x'), /^\/opsx-apply x /)
-  assert.match(applyCommand('claude', 'x'), /omms:omms-memory/)
+  assert.match(applyCommand('claude', 'x'), /search project memory/)
+  assert.equal(applyCommand('claude', 'x').includes('omms'), false)
 })

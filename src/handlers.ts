@@ -22,13 +22,25 @@ interface Workspace {
 }
 
 const MEMORY_NOTE =
-  'Use the omms:omms-memory skill: search project memory before you start, and save each decision and bug fix as you go.'
+  'If you have a memory tool or skill, search project memory before you start, and save each decision and bug fix as you go.'
 
-/** The text that starts apply. Claude Code writes `/opsx:apply`; other agents write `/opsx-apply`. */
-export function applyCommand(agentKind: string | null, changeName: string, task?: string): string {
+/** Where a change lives when the agent that gets it runs in another worktree. */
+export interface Elsewhere {
+  path: string
+  branch: string | null
+}
+
+/**
+ * The text that starts apply. Claude Code writes `/opsx:apply`; other agents write `/opsx-apply`.
+ * With `elsewhere`, the agent runs in the focused worktree and must do the work in that sibling's folder.
+ */
+export function applyCommand(agentKind: string | null, changeName: string, task?: string, elsewhere?: Elsewhere): string {
   const command = agentKind?.toLowerCase().includes('claude') ? '/opsx:apply' : '/opsx-apply'
   const scope = task ? ` Do only this task, then tick it in tasks.md: "${task}".` : ''
-  return `${command} ${changeName}${scope} ${MEMORY_NOTE}`
+  const where = elsewhere
+    ? ` This change lives in another worktree: ${elsewhere.path} (branch ${elsewhere.branch ?? 'none'}). Do all reading, edits, openspec commands, tests and commits in that folder, never in this checkout.`
+    : ''
+  return `${command} ${changeName}${scope}${where} ${MEMORY_NOTE}`
 }
 
 /** Orca names the machine it runs on `local`; SSH and paired hosts have other ids. */
@@ -200,10 +212,10 @@ export function register(orca: OrcaWorkerApi, io: Io): void {
   })
 
   orca.panels.handle('change.apply', async ({ workspaceId, changeName, terminalId, task }) => {
-    // Only a ready or in-progress change of the focused workspace that the panel listed.
-    const view = last?.views.find((v) => v.workspaceId === workspaceId)
+    // Only a ready or in-progress change the last look listed: the focused workspace or a git sibling.
+    const view = shownView(workspaceId)
     const change = view?.changes?.find((c) => c.name === changeName)
-    if (!view?.focused || !change || (change.stage !== 'ready' && change.stage !== 'in-progress')) {
+    if (!view || !change || (change.stage !== 'ready' && change.stage !== 'in-progress')) {
       return { sent: false, message: 'That change cannot be applied from here' }
     }
     // A single task must be an unticked line of the change's tasks.md, so nothing else is typed.
@@ -213,14 +225,49 @@ export function register(orca: OrcaWorkerApi, io: Io): void {
         return { sent: false, message: 'That task is not open any more' }
       }
     }
-    // Type only into a terminal Orca still lists as an agent, never into a stale id.
+    // Type only into a terminal Orca still lists as an agent of the focused workspace, never into a stale id.
     const { agents } = await orca.host.call('agents.list')
     const agent = agents.find((a) => a.terminalId === terminalId)
     if (!agent) {
       return { sent: false, message: 'That agent terminal is gone' }
     }
-    const text = applyCommand(agent.agent, changeName, task)
+    // A sibling's change goes to an agent here, told to work in the sibling's folder.
+    const elsewhere = view.focused ? undefined : { path: paths.get(workspaceId) ?? view.folder, branch: view.branch }
+    const text = applyCommand(agent.agent, changeName, task, elsewhere)
     const { accepted } = await orca.host.call('terminal.sendText', { terminalId, text, enter: true })
     return { sent: accepted, message: accepted ? `Sent ${text}` : 'Orca did not accept the text' }
+  })
+
+  /** Each agent kind of Orca's session history once, newest first. Orca lists no installed agents, so history stands in for them. */
+  async function knownAgents(): Promise<string[]> {
+    const { sessions } = await orca.host.call('agent.listSessions')
+    return [...new Set(sessions.map((s) => s.agent))]
+  }
+
+  orca.panels.handle('agents.known', async () => {
+    try {
+      return { agents: await knownAgents() }
+    } catch (error) {
+      return { agents: [], problem: error instanceof Error ? error.message : String(error) }
+    }
+  })
+
+  orca.panels.handle('change.launch', async ({ workspaceId, changeName, agent }) => {
+    // Any worktree the last look listed, so a sibling's change can be started from main.
+    const view = shownView(workspaceId)
+    const change = view?.changes?.find((c) => c.name === changeName)
+    if (!view || !change || (change.stage !== 'ready' && change.stage !== 'in-progress')) {
+      return { sent: false, message: 'That change cannot be applied from here' }
+    }
+    try {
+      if (!(await knownAgents()).includes(agent)) {
+        return { sent: false, message: `${agent} is not in Orca's session history` }
+      }
+      const prompt = applyCommand(agent, changeName)
+      await orca.host.call('agent.launch', { workspaceId, agent, prompt })
+      return { sent: true, message: `Started ${agent} in ${view.folder}: ${prompt}` }
+    } catch (error) {
+      return { sent: false, message: error instanceof Error ? error.message : String(error) }
+    }
   })
 }
