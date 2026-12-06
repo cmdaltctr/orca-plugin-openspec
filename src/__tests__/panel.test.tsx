@@ -285,6 +285,66 @@ test('Apply sends the change to the single listed agent', async () => {
   await view.unmount()
 })
 
+test('with no agent running, Apply says so in words and points to Start agent & apply', async () => {
+  const h = mockHost({ requests: { 'changes.get': () => snapshot }, results: { 'agents.list': () => ({ agents: [] }) } })
+  const view = await mount(panel, { host: h })
+  // Said once for the board, not under every card.
+  assert.equal(view.findAll({ text: 'No agent running in this worktree. Start one, or use Start agent & apply.' }).length, 1)
+  assert.equal(view.findAll({ text: 'Start agent & apply' }).length, 2)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('Start agent & apply on a sibling card lists used agents, Claude first, and starts the chosen one', async () => {
+  const launched: { workspaceId: string; changeName: string; agent: string }[] = []
+  const sibling: ChangesSnapshot = {
+    checkedAt: 1,
+    views: [
+      { workspaceId: 'w-main', name: 'omrs', folder: 'omrs', branch: 'main', focused: true, changes: [] },
+      {
+        workspaceId: 'w-maps', name: 'omrs-feat-maps', folder: 'omrs-feat-maps', branch: 'feat/maps', focused: false,
+        changes: [{ name: 'add-maps', order: 1, manual: false, pin: false, stage: 'ready', artefacts: { done: 4, total: 4 }, tasks: { done: 0, total: 17 } }]
+      }
+    ]
+  }
+  const h = mockHost({
+    requests: {
+      'changes.get': () => sibling,
+      'agents.known': () => ({ agents: ['codex', 'claude'] }),
+      'change.launch': (input) => {
+        launched.push(input)
+        return { sent: true, message: `Started ${input.agent} in omrs-feat-maps` }
+      }
+    },
+    results: { 'agents.list': () => ({ agents: [] }) }
+  })
+  const view = await mount(panel, { host: h })
+  await view.select({ label: 'Worktree' }, 'w-maps')
+  await view.press({ text: 'Start agent & apply' })
+  assert.equal(view.find({ label: 'Agent for add-maps' })?.props.value, 'claude')
+  assert.ok(view.find({ text: 'Runs in omrs-feat-maps (feat/maps)' }))
+  await view.select({ label: 'Agent for add-maps' }, 'codex')
+  await view.press({ text: 'Start' })
+  assert.deepEqual(launched, [{ workspaceId: 'w-maps', changeName: 'add-maps', agent: 'codex' }])
+  assert.ok(view.find({ text: 'Started codex in omrs-feat-maps' }))
+  assert.equal(view.find({ label: 'Agent for add-maps' }), null)
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+test('Start agent & apply says when Orca has no agent in its history', async () => {
+  const h = mockHost({
+    requests: { 'changes.get': () => snapshot, 'agents.known': () => ({ agents: [] }) },
+    results: { 'agents.list': () => ({ agents: [] }) }
+  })
+  const view = await mount(panel, { host: h })
+  await view.press({ text: 'Start agent & apply' })
+  assert.ok(view.find({ text: "No agents in Orca's session history yet. Run one in Orca once, then try again." }))
+  assert.equal(view.find({ text: 'Start' }), null)
+  await view.unmount()
+})
+
 test('the Todo tab shows each unticked task as a card with its own Apply', async () => {
   const h = host()
   const view = await mount(panel, { host: h })
@@ -325,7 +385,7 @@ test('the Todo tab shows a task longer than the 1024-character key limit', async
   await view.unmount()
 })
 
-test('in a sibling worktree the Todo buttons stay visible but disabled, with the reason', async () => {
+test('in a sibling worktree with no agent running here, the Todo buttons stay visible but disabled, with the reason', async () => {
   const sibling: ChangesSnapshot = {
     checkedAt: 1,
     views: [
@@ -356,10 +416,47 @@ test('in a sibling worktree the Todo buttons stay visible but disabled, with the
   assert.ok(view.find({ text: 'Apply all' }))
   assert.ok(shown.includes('"content":"last one"'))
   assert.ok(view.find({ text: 'Apply' }))
-  assert.ok(shown.includes('"disabled":true,"tooltip":"Sibling worktree: switch to it in Orca to apply"'))
+  // Orca shows no tooltip on a disabled button, so the reason is written out.
+  assert.ok(view.find({ text: 'No agent running in this worktree. Start one, or use Start agent & apply.' }))
   const playButtons = shown.match(/"icon":"play","disabled":(true|false)/g) ?? []
   assert.ok(playButtons.length >= 2)
   assert.ok(playButtons.every((b) => b.endsWith('true')))
+  await view.unmount()
+})
+
+test('a sibling card has Apply from here, which sends the change to the agent picked in this worktree', async () => {
+  const sent: { workspaceId: string; changeName: string; terminalId: string }[] = []
+  const sibling: ChangesSnapshot = {
+    checkedAt: 1,
+    views: [
+      { workspaceId: 'w-main', name: 'omrs', folder: 'omrs', branch: 'main', focused: true, changes: [] },
+      {
+        workspaceId: 'w-maps', name: 'omrs-feat-maps', folder: 'omrs-feat-maps', branch: 'feat/maps', focused: false,
+        changes: [{ name: 'add-maps', order: 1, manual: false, pin: false, stage: 'ready', artefacts: { done: 4, total: 4 }, tasks: { done: 0, total: 17 } }]
+      }
+    ]
+  }
+  const h = mockHost({
+    requests: {
+      'changes.get': () => sibling,
+      'change.apply': (input) => {
+        sent.push(input)
+        return { sent: true, message: 'Sent /opsx:apply add-maps' }
+      }
+    },
+    results: {
+      'agents.list': () => ({ agents: [{ terminalId: 't-main', title: 'claude', agent: 'claude', state: 'waiting', stateStartedAt: 1 }] })
+    }
+  })
+  const view = await mount(panel, { host: h })
+  await view.select({ label: 'Worktree' }, 'w-maps')
+  // The agent menu of this worktree shows while a sibling is on show.
+  assert.ok(view.find({ label: 'Send to agent' }))
+  await view.press({ text: 'Apply from here' })
+  assert.deepEqual(sent, [{ workspaceId: 'w-maps', changeName: 'add-maps', terminalId: 't-main' }])
+  assert.ok(view.find({ text: 'Sent /opsx:apply add-maps' }))
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.refusals, [])
   await view.unmount()
 })
 

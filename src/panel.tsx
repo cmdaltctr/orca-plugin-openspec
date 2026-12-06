@@ -87,6 +87,46 @@ async function apply(view: WorkspaceView, change: ChangeRow, task?: string): Pro
   }
 }
 
+/** Key (`workspaceId/change`) of the one change whose Start agent box is open; '' for none. */
+const launchOpen = atom('')
+/** Agent kinds in Orca's session history; null while they load. */
+const knownAgents = atom<string[] | null>(null)
+const knownProblem = atom<string | null>(null)
+/** The agent last picked to start, kept across panel runs. */
+const launchAgent = atom('launchAgent', '', { persist: 'plugin' })
+
+async function toggleLaunch(key: string): Promise<void> {
+  if (read(launchOpen) === key) {
+    set(launchOpen, '')
+    return
+  }
+  set(launchOpen, key)
+  set(knownAgents, null)
+  set(knownProblem, null)
+  try {
+    const result = await plugin.request('agents.known', undefined, REQUEST)
+    set(knownAgents, result.agents)
+    set(knownProblem, result.problem ?? null)
+  } catch (error) {
+    set(knownAgents, [])
+    set(knownProblem, error instanceof Error ? error.message : String(error))
+  }
+}
+
+async function launch(view: WorkspaceView, change: ChangeRow, agent: string): Promise<void> {
+  try {
+    const result = await plugin.request('change.launch', { workspaceId: view.workspaceId, changeName: change.name, agent }, REQUEST)
+    set(notice, result.message)
+    if (result.sent) {
+      set(launchOpen, '')
+      // A new agent here makes Apply usable; agent.status.changed may come later.
+      void loadAgents()
+    }
+  } catch (error) {
+    set(notice, error instanceof Error ? error.message : String(error))
+  }
+}
+
 /** The change whose files are on show; null shows the board. */
 const openChange = atom<ChangeRef | null>(null)
 const files = atom<string[]>([])
@@ -157,8 +197,9 @@ const fileLabel = (path: string): string => (path.startsWith('specs/') ? path.sp
 /** The archive and the main specs are read only and have no tasks to apply. */
 const isLive = (ref: ChangeRef): boolean => (ref.area ?? 'changes') === 'changes'
 
-const canApply = (view: WorkspaceView, change: ChangeRow): boolean =>
-  view.focused && (change.stage === 'ready' || change.stage === 'in-progress')
+/** Only a Ready or In progress change has tasks an agent can run. */
+const isActive = (change: ChangeRow): boolean => change.stage === 'ready' || change.stage === 'in-progress'
+
 
 const agentHelpOpen = atom(false)
 
@@ -199,26 +240,96 @@ function AgentSelect() {
   )
 }
 
-/** Why Apply is off, in words for a tooltip; null when it can run. */
-function applyBlocker(view: WorkspaceView, change: ChangeRow): string | null {
-  if (!view.focused) {
-    return 'Sibling worktree: switch to it in Orca to apply'
-  }
-  if (change.stage !== 'ready' && change.stage !== 'in-progress') {
-    return 'Only a Ready or In progress change can be applied'
-  }
-  return read(agentChoice) ? null : 'Pick an agent terminal first'
+/** Why Apply is off, in words shown under it (Orca shows no tooltip on a disabled button); null when it can run. */
+function applyBlocker(change: ChangeRow): string | null {
+  return isActive(change) ? agentBlocker() : 'Only a Ready or In progress change can be applied.'
 }
 
+/** Why no Apply can run, whatever the change: the same for every card, so the board says it once. */
+function agentBlocker(): string | null {
+  if (read(agentOptions).length === 0) {
+    return 'No agent running in this worktree. Start one, or use Start agent & apply.'
+  }
+  return read(agentChoice) ? null : 'Pick an agent in Send to agent first.'
+}
+
+function AgentNote() {
+  const blocker = agentBlocker()
+  return blocker ? (
+    <Text muted size="xs">
+      {blocker}
+    </Text>
+  ) : null
+}
+
+function ApplyNote({ change }: { change: ChangeRow }) {
+  const blocker = applyBlocker(change)
+  return blocker ? (
+    <Text muted size="xs">
+      {blocker}
+    </Text>
+  ) : null
+}
+
+/** Opens the box that starts a new agent in the change's own worktree, focused or sibling. */
+function StartAgentButton({ view, change }: { view: WorkspaceView; change: ChangeRow }) {
+  return (
+    <Button variant="outline" icon="bot" onPress={() => void toggleLaunch(`${view.workspaceId}/${change.name}`)}>
+      Start agent & apply
+    </Button>
+  )
+}
+
+/** Picks an agent this person has run in Orca before; Claude first unless another was picked last time. */
+function LaunchBox({ view, change }: { view: WorkspaceView; change: ChangeRow }) {
+  if (read(launchOpen) !== `${view.workspaceId}/${change.name}`) {
+    return null
+  }
+  const agents = read(knownAgents)
+  const last = read(launchAgent)
+  const choice = agents?.includes(last) ? last : agents?.includes('claude') ? 'claude' : (agents?.[0] ?? '')
+  const body =
+    agents === null ? (
+      <Spinner label="Reading agents" />
+    ) : agents.length === 0 ? (
+      <Text muted size="xs">
+        {read(knownProblem) ?? "No agents in Orca's session history yet. Run one in Orca once, then try again."}
+      </Text>
+    ) : (
+      <Stack gap="xs">
+        <Select
+          label={`Agent for ${change.name}`}
+          value={choice}
+          options={agents.map((agent) => ({ value: agent, label: agent }))}
+          onChange={(value) => set(launchAgent, value)}
+        />
+        <Text muted size="xs">{`Runs in ${view.folder}${view.branch ? ` (${view.branch})` : ''}`}</Text>
+        <Row gap="xs">
+          <Button variant="solid" tone="success" icon="play" onPress={() => void launch(view, change, choice)}>
+            Start
+          </Button>
+          <Button variant="ghost" onPress={() => set(launchOpen, '')}>
+            Cancel
+          </Button>
+        </Row>
+      </Stack>
+    )
+  return (
+    <Box border radius="md" padding="sm" direction="column" gap="xs">
+      {body}
+    </Box>
+  )
+}
+
+/** Sends to the agent picked in this worktree; for a sibling's change, that agent works in the sibling's folder. */
 function ApplyButton({ view, change, task, label = 'Apply' }: { view: WorkspaceView; change: ChangeRow; task?: string; label?: string }) {
-  const blocker = applyBlocker(view, change)
+  const blocker = applyBlocker(change)
   return (
     <Button
       variant="solid"
       tone="success"
       icon="play"
       disabled={blocker !== null}
-      tooltip={blocker ?? undefined}
       onPress={() => void apply(view, change, task)}
     >
       {label}
@@ -257,7 +368,14 @@ function FileView({ target, view, change }: { target: ChangeRef; view?: Workspac
           <Text muted size="xs">{`${change.tasks.total - change.tasks.done} of ${change.tasks.total} tasks left`}</Text>
           <ApplyButton view={view} change={change} label="Apply all" />
         </Row>
-        {view.focused ? <AgentSelect /> : null}
+        <AgentSelect />
+        <ApplyNote change={change} />
+        {isActive(change) ? (
+          <Row>
+            <StartAgentButton view={view} change={change} />
+          </Row>
+        ) : null}
+        {isActive(change) ? <LaunchBox view={view} change={change} /> : null}
         {left.length === 0 ? <Text muted size="xs">No tasks left.</Text> : null}
         {left.map((task, index) => (
           <Stack key={`${index}-${task.text.slice(0, 40)}`} gap="xs">
@@ -474,12 +592,14 @@ function ChangeCard({ view, change, showWorktree }: { view: WorkspaceView; chang
             <Text muted size="xs">{`${percent(tasks.done, tasks.total)}%`}</Text>
           </Row>
         </Box>
-        <Row gap="xs">
+        <Row gap="xs" wrap>
           <Button variant="outline" icon="file-text" onPress={() => void openFiles({ workspaceId: view.workspaceId, changeName: change.name })}>
             Open
           </Button>
-          {canApply(view, change) ? <ApplyButton view={view} change={change} /> : null}
+          {isActive(change) ? <ApplyButton view={view} change={change} label={view.focused ? 'Apply' : 'Apply from here'} /> : null}
+          {isActive(change) ? <StartAgentButton view={view} change={change} /> : null}
         </Row>
+        {isActive(change) ? <LaunchBox view={view} change={change} /> : null}
       </Stack>
   )
   // Card takes no colour, so a pinned card is a Box with a green border instead.
@@ -623,7 +743,7 @@ function summary(entries: Entry[], where = ''): string {
   return `${entries.length} changes${where} · ${done} of ${total} tasks complete`
 }
 
-/** Every change of the focused worktree and its siblings on one board. Apply still works only on the focused one. */
+/** Every change of the focused worktree and its siblings on one board. Apply, Apply from here and Start agent & apply work on any. */
 function AllBoard({ views }: { views: WorkspaceView[] }) {
   const all = entriesOf(views)
   // A worktree that has gone since it was picked falls back to every worktree.
@@ -632,7 +752,7 @@ function AllBoard({ views }: { views: WorkspaceView[] }) {
   return (
     <Stack gap="sm">
       <Text muted size="xs">{summary(all, ` in ${views.length} worktrees`)}</Text>
-      <Text muted size="xs">Changes in sibling worktrees are read only. Switch to the worktree in Orca to apply one.</Text>
+      <Text muted size="xs">On a sibling's card, Apply from here sends it to the agent picked here, which works in the sibling's folder. Start agent & apply runs a new agent in the sibling.</Text>
       <Select
         label="Show worktree"
         value={only}
@@ -761,6 +881,7 @@ export default function Panel() {
       {shown === 'all' ? (
         <>
           <AgentSelect />
+          <AgentNote />
           <AllBoard views={views} />
         </>
       ) : shown === 'archive' || shown === 'specs' ? (
@@ -808,9 +929,10 @@ function ScopedBoard({ current, views, view }: { current: ChangesSnapshot | null
   return (
     <>
       <WorktreeSelect views={views} view={view} />
-      {view?.focused ? <AgentSelect /> : null}
+      <AgentSelect />
+      <AgentNote />
       {view && !view.focused ? (
-        <Text muted size="xs">Sibling worktree: read only. Switch to it in Orca to apply a change.</Text>
+        <Text muted size="xs">Sibling worktree: Apply from here sends a change to the agent picked here, which works in this sibling's folder. Start agent & apply runs a new agent in the sibling.</Text>
       ) : null}
       {view ? (
         <ViewBody view={view} />

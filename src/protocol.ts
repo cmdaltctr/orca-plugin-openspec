@@ -81,9 +81,16 @@ declare module 'orca' {
       input: ChangeRef & { pin: boolean }
       output: { ok: boolean; message: string }
     }
-    /** Types the apply command into an agent terminal of the focused workspace. With `task`, asks for that one unticked task only. */
+    /** Types the apply command into an agent terminal of the focused workspace. The change may be in a sibling: the agent is told to work in its folder. With `task`, asks for that one unticked task only. */
     'change.apply': {
       input: { workspaceId: string; changeName: string; terminalId: string; task?: string }
+      output: { sent: boolean; message: string }
+    }
+    /** Agent kinds in Orca's session history, newest first: the agents this person has run before. */
+    'agents.known': { output: { agents: string[]; problem?: string } }
+    /** Starts an agent from `agents.known` in the change's own worktree, focused or sibling, with the apply command as its prompt. */
+    'change.launch': {
+      input: { workspaceId: string; changeName: string; agent: string }
       output: { sent: boolean; message: string }
     }
   }

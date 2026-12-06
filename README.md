@@ -5,19 +5,23 @@ An Orca panel for projects that use [OpenSpec](https://github.com/Fission-AI/Ope
 stage (Planning, Ready, In progress, Complete), its artefacts (of 4) and its task progress.
 
 Use it to see what is planned, what is ready to build and what is done, without leaving Orca.
-When a change is ready, press Apply to send it to a running agent terminal.
+When a change is ready, press Apply to send it to a running agent terminal, or press Start agent & apply
+to start a new agent in the change's own worktree.
 
 ## Install
 
 1. In Orca, install the plugin from the plugin directory, or from this repository's Git URL.
 2. Open the **OpenSpec** panel.
-3. Approve the access it asks for: read the workspace, read the agent list and send text to a terminal.
+3. Approve the access it asks for: read the workspace, read the agent list, send text to a terminal,
+   start an agent, and read the agent session history.
+
+Needs Orca 1.4.259 or newer.
 
 ## What it shows
 
 - **This worktree.** Reads `openspec/changes/*` in the focused workspace. It never reads another project.
 - **Sibling worktrees.** Other worktrees of the same Git repository (for example `v3` and its
-  `feat/*` worktrees) appear in the Worktree menu as read-only views. The check is the shared
+  `feat/*` worktrees) appear in the Worktree menu. Their files are read only. The check is the shared
   Git common directory, so a worktree of a different repository is never listed.
 - **All worktrees tab.** When siblings exist, the "All worktrees" tab shows the changes of the focused
   worktree and every sibling on one board. Under each change name is its worktree folder. Hover
@@ -39,19 +43,35 @@ When a change is ready, press Apply to send it to a running agent terminal.
 - **Search and filter.** Type in "Search changes" to show only the cards whose change name contains the text. On the All worktrees tab, use "Show worktree" to show one
   worktree only. On both tabs, use "Show stage" to show only Planning, Ready, In progress or
   Complete. Pinned cards stay at the top of the filtered list.
-  You can open any change. Apply works only on changes of the focused worktree.
+  You can open any change. Apply, Apply from here and Start agent & apply work on any listed worktree.
 - **Apply.** Pick an agent terminal and press Apply on a Ready or In progress change. The plugin types
   `/opsx:apply <change>` (Claude Code) or `/opsx-apply <change>` (other agents) into that terminal,
-  followed by one line that asks the agent to use the `omms:omms-memory` skill. Apply is available on
-  the focused worktree only, because the agent list covers that workspace.
+  followed by one line that asks the agent to search project memory first and save decisions, if it has a memory tool or skill. The agent list covers
+  the focused worktree only, so the agent always runs here; see Apply from here for a sibling's change.
+- **Start agent & apply.** Each Ready or In progress card has this button, in the focused worktree and
+  in siblings. Press it to open a box with an agent menu. The menu lists the agents in Orca's session
+  history, newest first: the agents you have run in Orca before. Claude is picked first; the plugin
+  remembers your last choice. Press Start. Orca starts that agent in a new terminal of the change's
+  own worktree and gives it the apply command as its first prompt. Use it from `main` to start work
+  in a `feat/*` worktree without switching to it.
+- **Apply from here.** A sibling's Ready or In progress card has this button. It sends the change to
+  the agent you picked in "Send to agent", which runs in the worktree you have open. The prompt names
+  the sibling's folder and branch and tells the agent to do all reading, edits, openspec commands,
+  tests and commits in that folder, never in its own checkout. It names the change folder in full,
+  because the checkout you have open often has a copy of the same change. Use it to keep one orchestrating
+  agent in `main` while nothing runs in the `feat/*` worktree. The agent may ask for permission to
+  work in a folder outside its own.
 - **Cards.** Every file of a change (proposal, design, tasks, specs) shows each `##` section in its own card.
 - **Agent menu help.** The "i" button beside "Send to agent" shows a tooltip on hover. Click it to open
   a short explanation of which agents are listed and what Apply types.
 - **Todo tab.** Open a change and choose the `todo` tab to see the unticked tasks from `tasks.md`,
   one card per task under its section heading. The tab has an agent menu and an "Apply all" button for
   the whole change. Each card has its own Apply, which asks the agent to do only that task and tick it.
-  The buttons always show. When Apply cannot run (sibling worktree, change not Ready or In progress,
-  no agent picked) the button is greyed out and its tooltip gives the reason.
+  The tab also has Start agent & apply for the whole change.
+  The buttons always show. In a sibling, they send to the agent picked here, as Apply from here does.
+  When Apply cannot run (change not Ready or In progress, no agent running, no agent picked) the button is greyed out and the reason shows under it. On the
+  board the agent reason shows once, under Send to agent. Orca shows no tooltip on a disabled
+  button, so the reason is plain text.
   The plugin checks that the task is still an unticked line of `tasks.md` before it types anything.
 - **Archive and Specs tabs.** Next to "This worktree" sit two more tabs. "Archive" lists the folders of
   `openspec/changes/archive`, newest first. "Specs" lists the folders of `openspec/specs`. They show whether
