@@ -1,5 +1,5 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { applyCommand, register, type Io } from '../handlers'
+import { applyCommand, legacyStart, register, type Io } from '../handlers'
 
 // Orca reports local workspaces with hostId "local" (seen in a real run), not null.
 const WORKSPACES = [
@@ -37,14 +37,16 @@ const TASKS: Record<string, string> = {
 }
 
 const written: Record<string, string> = {}
+/** Agent skill and command files a test puts on disk; each test that uses it clears it first. */
+const installed: Record<string, string> = {}
 const io: Io = {
   write: async (path, text) => {
     written[path] = text
   },
   gitCommonDir: async (cwd) => COMMON[cwd] ?? null,
-  text: async (path) => written[path] ?? TASKS[path] ?? null,
+  text: async (path) => written[path] ?? installed[path] ?? TASKS[path] ?? null,
   list: async (path) => {
-    const names = Object.keys(TASKS)
+    const names = [...Object.keys(TASKS), ...Object.keys(installed)]
       .filter((p) => p.startsWith(`${path}/`))
       .map((p) => p.slice(path.length + 1).split('/')[0])
     return names.length > 0 ? [...new Set(names)] : null
@@ -183,11 +185,11 @@ test('apply types the command only for a ready or in-progress change of the focu
   assert.equal((await askTask('invented')).sent, false)
   assert.equal(host.callsOf('terminal.sendText').length, 1)
   assert.equal((await askTask('b')).sent, true)
-  assert.match(host.callsOf('terminal.sendText')[1]?.text ?? '', /^\/opsx:apply alpha .*"b".*search project memory/)
+  assert.match(host.callsOf('terminal.sendText')[1]?.text ?? '', /^\/openspec-apply-change alpha .*"b".*search project memory/)
   const [sent] = host.callsOf('terminal.sendText')
   assert.equal(sent?.terminalId, 't1')
   assert.equal(sent?.enter, true)
-  assert.match(sent?.text ?? '', /^\/opsx:apply alpha .*search project memory/)
+  assert.match(sent?.text ?? '', /^\/openspec-apply-change alpha .*search project memory/)
   await worker.deactivate()
 })
 
@@ -319,7 +321,7 @@ test('change.launch starts a used agent in the change worktree, a sibling too, w
   const [started] = host.callsOf('agent.launch') as { workspaceId: string; agent: string; prompt: string }[]
   assert.equal(started?.workspaceId, 'w-v3')
   assert.equal(started?.agent, 'codex')
-  assert.match(started?.prompt ?? '', /^\/opsx-apply alpha .*search project memory/)
+  assert.match(started?.prompt ?? '', /^\$openspec-apply-change alpha .*search project memory/)
   await worker.deactivate()
 })
 
@@ -335,7 +337,7 @@ test('apply from main sends a sibling change to the agent here, told to work in 
   assert.equal((await worker.request('change.apply', { workspaceId: 'w-v3', changeName: 'alpha', terminalId: 't1' })).sent, true)
   const [sent] = host.callsOf('terminal.sendText') as { terminalId: string; text: string }[]
   assert.equal(sent?.terminalId, 't1')
-  assert.match(sent?.text ?? '', /^\/opsx:apply alpha .*\/p\/omrs-v3 \(branch v3\).*never in this checkout/)
+  assert.match(sent?.text ?? '', /^\/openspec-apply-change alpha .*\/p\/omrs-v3 \(branch v3\).*never in this checkout/)
   // The change folder is named in full, and a same-named copy here is ruled out.
   assert.match(sent?.text ?? '', /\/p\/omrs-v3\/openspec\/changes\/alpha\b.*not this checkout's openspec\/changes\/alpha/)
   // A change of the focused worktree names no other folder.
@@ -343,10 +345,100 @@ test('apply from main sends a sibling change to the agent here, told to work in 
   await worker.deactivate()
 })
 
-test('applyCommand picks the slash style of the agent and asks for project memory', () => {
-  assert.match(applyCommand('claude', 'x'), /^\/opsx:apply x /)
-  assert.match(applyCommand('opencode', 'x'), /^\/opsx-apply x /)
-  assert.match(applyCommand(null, 'x'), /^\/opsx-apply x /)
+test('applyCommand picks the skill prefix of the agent and asks for project memory', () => {
+  assert.match(applyCommand('claude', 'x'), /^\/openspec-apply-change x /)
+  assert.match(applyCommand('codex', 'x'), /^\$openspec-apply-change x /)
+  assert.match(applyCommand('opencode', 'x'), /^\/openspec-apply-change x /)
+  assert.match(applyCommand(null, 'x'), /^\/openspec-apply-change x /)
   assert.match(applyCommand('claude', 'x'), /search project memory/)
   assert.equal(applyCommand('claude', 'x').includes('omms'), false)
+})
+
+/** Puts only these agent files on disk. */
+const install = (...files: string[]) => {
+  for (const path of Object.keys(installed)) {
+    delete installed[path]
+  }
+  for (const path of files) {
+    installed[path] = ''
+  }
+}
+
+const CLAUDE_COMMAND = '.claude/commands/opsx/apply.md'
+const SKILL_FILE = 'openspec-apply-change/SKILL.md'
+/** What OpenSpec 2.3 `openspec init` writes for Claude Code: the skill, linked into .claude/skills. */
+const V2 = (root: string) => [`${root}/.agents/skills/${SKILL_FILE}`, `${root}/.claude/skills/${SKILL_FILE}`]
+
+test('legacyStart sends the OpenSpec 1.x command only while its file is in the worktree', async () => {
+  // OpenSpec 2.x: skills only, so the skill.
+  install(...V2('/p/omrs'))
+  assert.equal(await legacyStart(io, '/p/omrs', 'claude'), null)
+  install()
+  assert.equal(await legacyStart(io, '/p/omrs', 'claude'), null)
+  // OpenSpec 1.17 with delivery "commands" still writes .agents/skills, which Claude Code does not read: the command.
+  install(`/p/omrs/${CLAUDE_COMMAND}`, `/p/omrs/.agents/skills/${SKILL_FILE}`)
+  assert.equal(await legacyStart(io, '/p/omrs', 'claude'), '/opsx:apply')
+  // Each agent's own 1.x file and command, as OpenSpec 1.17 writes them. Orca kinds opencode2 and qwen-code match too.
+  const cases: [string, string, string][] = [
+    ['claude', CLAUDE_COMMAND, '/opsx:apply'],
+    ['opencode', '.opencode/commands/opsx-apply.md', '/opsx-apply'],
+    ['opencode2', '.opencode/commands/opsx-apply.md', '/opsx-apply'],
+    ['gemini', '.gemini/commands/opsx/apply.toml', '/opsx:apply'],
+    ['cursor', '.cursor/commands/opsx-apply.md', '/opsx-apply'],
+    ['qwen-code', '.qwen/commands/opsx-apply.md', '/opsx-apply'],
+    ['copilot', '.github/prompts/opsx-apply.prompt.md', '/opsx-apply']
+  ]
+  for (const [agent, file, command] of cases) {
+    install(`/p/omrs/${file}`)
+    assert.equal(await legacyStart(io, '/p/omrs', agent), command, agent)
+    // Another agent's command does not count.
+    assert.equal(await legacyStart(io, '/p/omrs', agent === 'claude' ? 'gemini' : 'claude'), null, agent)
+  }
+  // Codex had no OpenSpec 1.x command, and other agents are not known: the skill.
+  install(...cases.map(([, file]) => `/p/omrs/${file}`))
+  assert.equal(await legacyStart(io, '/p/omrs', 'codex'), null)
+  assert.equal(await legacyStart(io, '/p/omrs', 'pi'), null)
+  assert.equal(await legacyStart(io, '/p/omrs', null), null)
+  install()
+})
+
+test('Apply sends the old command when the agent worktree has OpenSpec 1.x commands', async () => {
+  for (const path of Object.keys(written)) {
+    delete written[path]
+  }
+  // Focused on main, where t1 (claude) runs. Only main's files count, not the sibling's.
+  install(`/p/omrs/${CLAUDE_COMMAND}`, ...V2('/p/omrs-v3'))
+  const host = focus('main', 'omrs')
+  const worker = await mount(host)
+  await worker.request('changes.get')
+  assert.equal((await worker.request('change.apply', { workspaceId: 'w-v3', changeName: 'alpha', terminalId: 't1' })).sent, true)
+  assert.match((host.callsOf('terminal.sendText') as { text: string }[])[0]?.text ?? '', /^\/opsx:apply alpha .*\/p\/omrs-v3/)
+  // After an upgrade to OpenSpec 2.x the command file is gone: the skill.
+  install(...V2('/p/omrs'), `/p/omrs-v3/${CLAUDE_COMMAND}`)
+  await worker.request('change.apply', { workspaceId: 'w-v3', changeName: 'alpha', terminalId: 't1' })
+  assert.match((host.callsOf('terminal.sendText') as { text: string }[])[1]?.text ?? '', /^\/openspec-apply-change alpha /)
+  install()
+  await worker.deactivate()
+})
+
+test('Start agent & apply sends the old command when the change worktree has OpenSpec 1.x commands', async () => {
+  for (const path of Object.keys(written)) {
+    delete written[path]
+  }
+  // The new agent runs in omrs-v3, so omrs-v3's files count, not main's.
+  install(`/p/omrs-v3/${CLAUDE_COMMAND}`, ...V2('/p/omrs'))
+  const host = withHistory(SESSIONS)
+  const worker = await mount(host)
+  await worker.request('changes.get')
+  assert.equal((await worker.request('change.launch', { workspaceId: 'w-v3', changeName: 'alpha', agent: 'claude' })).sent, true)
+  assert.match((host.callsOf('agent.launch') as { prompt: string }[])[0]?.prompt ?? '', /^\/opsx:apply alpha /)
+  // Codex keeps its skill.
+  await worker.request('change.launch', { workspaceId: 'w-v3', changeName: 'alpha', agent: 'codex' })
+  assert.match((host.callsOf('agent.launch') as { prompt: string }[])[1]?.prompt ?? '', /^\$openspec-apply-change alpha /)
+  // A public OpenSpec 2.x install: skills only.
+  install(...V2('/p/omrs-v3'), `/p/omrs/${CLAUDE_COMMAND}`)
+  await worker.request('change.launch', { workspaceId: 'w-v3', changeName: 'alpha', agent: 'claude' })
+  assert.match((host.callsOf('agent.launch') as { prompt: string }[])[2]?.prompt ?? '', /^\/openspec-apply-change alpha /)
+  install()
+  await worker.deactivate()
 })

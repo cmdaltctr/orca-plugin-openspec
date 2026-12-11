@@ -17,6 +17,10 @@ to start a new agent in the change's own worktree.
 
 Needs Orca 1.4.259 or newer.
 
+Apply needs OpenSpec set up for your agent in the project or in your home folder. Run
+`openspec init` and pick your agent's tool. OpenSpec 2.x installs the `openspec-apply-change` skill,
+which Apply uses. Projects still on OpenSpec 1.x keep working with its commands; see Apply below.
+
 ## What it shows
 
 - **This worktree.** Reads `openspec/changes/*` in the focused workspace. It never reads another project.
@@ -45,7 +49,11 @@ Needs Orca 1.4.259 or newer.
   Complete. Pinned cards stay at the top of the filtered list.
   You can open any change. Apply, Apply from here and Start agent & apply work on any listed worktree.
 - **Apply.** Pick an agent terminal and press Apply on a Ready or In progress change. The plugin types
-  `/opsx:apply <change>` (Claude Code) or `/opsx-apply <change>` (other agents) into that terminal,
+  `/openspec-apply-change <change>` (`$openspec-apply-change <change>` for Codex) into that terminal.
+  If the agent's worktree still has its OpenSpec 1.x apply command, the plugin types that instead:
+  `/opsx:apply <change>` for Claude Code and Gemini, `/opsx-apply <change>` for OpenCode, Cursor,
+  Qwen Code and Copilot. Upgrading to OpenSpec 2.x deletes those command files, so then the skill is
+  typed. Start agent & apply checks the same way, in the change's own worktree. The command is
   followed by one line that asks the agent to search project memory first and save decisions, if it has a memory tool or skill. The agent list covers
   the focused worktree only, so the agent always runs here; see Apply from here for a sibling's change.
 - **Start agent & apply.** Each Ready or In progress card has this button, in the focused worktree and
@@ -94,6 +102,10 @@ run the `openspec` CLI.
 ## Limits
 
 - Local workspaces only. Remote (SSH or WSL) workspaces show a message.
+- The plugin reads only the `openspec/` folder of each worktree. Changes kept in an OpenSpec 2.x
+  store (a separate OpenSpec repository, used with `--store`) do not show.
+- The OpenSpec 1.x commands are checked in the worktree only. Codex and agents not listed under
+  Apply always get the skill.
 - Orca's plugin API does not expose parent and child worktree links, so a child worktree appears as a
   sibling. A future host API field (`parentWorkspaceId` on `workspace.list`) would allow a child view.
 - Orca names the focused workspace by id, and the panel uses it. Older Orca versions send no id, so the panel
