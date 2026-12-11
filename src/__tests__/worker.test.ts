@@ -1,5 +1,5 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { applyCommand, legacyStart, register, type Io } from '../handlers'
+import { applyCommand, legacyStart, register, shortCommand, type Io } from '../handlers'
 
 // Orca reports local workspaces with hostId "local" (seen in a real run), not null.
 const WORKSPACES = [
@@ -178,7 +178,10 @@ test('apply types the command only for a ready or in-progress change of the focu
   assert.equal((await ask('w-v3', 'missing')).sent, false)
   assert.equal((await ask('w-v3', 'alpha', 'gone')).sent, false)
   assert.equal(host.callsOf('terminal.sendText').length, 0)
-  assert.equal((await ask('w-v3', 'alpha')).sent, true)
+  const applied = await ask('w-v3', 'alpha')
+  assert.equal(applied.sent, true)
+  // The notice names the command only; the terminal gets the instructions too.
+  assert.equal(applied.message, 'Sent /openspec-apply-change alpha')
   // One task: only an unticked task listed in tasks.md goes through.
   const askTask = (task: string) => worker.request('change.apply', { workspaceId: 'w-v3', changeName: 'alpha', terminalId: 't1', task })
   assert.equal((await askTask('a')).sent, false)
@@ -441,4 +444,10 @@ test('Start agent & apply sends the old command when the change worktree has Ope
   assert.match((host.callsOf('agent.launch') as { prompt: string }[])[2]?.prompt ?? '', /^\/openspec-apply-change alpha /)
   install()
   await worker.deactivate()
+})
+
+test('shortCommand keeps the whole command when the change name is part of it', () => {
+  assert.equal(shortCommand(applyCommand('claude', 'apply'), 'apply'), '/openspec-apply-change apply')
+  assert.equal(shortCommand(applyCommand('codex', 'change'), 'change'), '$openspec-apply-change change')
+  assert.equal(shortCommand(applyCommand('claude', 'apply', undefined, undefined, '/opsx:apply'), 'apply'), '/opsx:apply apply')
 })
