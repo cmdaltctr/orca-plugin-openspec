@@ -360,6 +360,9 @@ test('the Todo tab shows each unticked task as a card with its own Apply', async
   await view.press(cards[cards.length - 1])
   assert.equal(applied[0]?.task, 'one')
   assert.ok(view.find({ text: 'Sent /openspec-apply-change ready-one' }))
+  // The message in the file view closes too, like the one on the board.
+  await view.press({ label: 'Dismiss message' })
+  assert.equal(view.find({ text: 'Sent /openspec-apply-change ready-one' }), null)
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
   await view.unmount()
@@ -749,5 +752,29 @@ test('the Archive and Specs tabs keep their own search text', async () => {
   assert.ok(view.find({ text: 'Showing 1 of 1' }))
   await view.type({ label: 'Search archive' }, '', { replace: true })
   await backToBoard(view)
+  await view.unmount()
+})
+
+test('the Sent message goes away by itself, on x, and on Refresh', async () => {
+  const sent = 'Sent /openspec-apply-change ready-one'
+  const view = await mount(panel, { host: host() })
+  const before = panel.noticeTiming.ms
+  panel.noticeTiming.ms = 30
+  try {
+    await view.press({ text: 'Apply' })
+    assert.ok(view.find({ text: sent }))
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    await view.rerender()
+    assert.equal(view.find({ text: sent }), null)
+  } finally {
+    panel.noticeTiming.ms = before
+  }
+  await view.press({ text: 'Apply' })
+  await view.press({ label: 'Dismiss message' })
+  assert.equal(view.find({ text: sent }), null)
+  await view.press({ text: 'Apply' })
+  await view.press({ text: 'Refresh' })
+  assert.equal(view.find({ text: sent }), null)
+  assert.deepEqual(view.errors, [])
   await view.unmount()
 })

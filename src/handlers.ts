@@ -270,7 +270,9 @@ export function register(orca: OrcaWorkerApi, io: Io): void {
     const legacy = herePath ? await legacyStart(io, herePath, agent.agent) : null
     const text = applyCommand(agent.agent, changeName, task, elsewhere, legacy)
     const { accepted } = await orca.host.call('terminal.sendText', { terminalId, text, enter: true })
-    return { sent: accepted, message: accepted ? `Sent ${text}` : 'Orca did not accept the text' }
+    // The notice shows only the command, not the long instructions after it.
+    const shown = text.slice(0, text.indexOf(changeName) + changeName.length)
+    return { sent: accepted, message: accepted ? `Sent ${shown}` : 'Orca did not accept the text' }
   })
 
   /** Each agent kind of Orca's session history once, newest first. Orca lists no installed agents, so history stands in for them. */
@@ -302,7 +304,7 @@ export function register(orca: OrcaWorkerApi, io: Io): void {
       const worktree = paths.get(workspaceId)
       const prompt = applyCommand(agent, changeName, undefined, undefined, worktree ? await legacyStart(io, worktree, agent) : null)
       await orca.host.call('agent.launch', { workspaceId, agent, prompt })
-      return { sent: true, message: `Started ${agent} in ${view.folder}: ${prompt}` }
+      return { sent: true, message: `Started ${agent} in ${view.folder}` }
     } catch (error) {
       return { sent: false, message: error instanceof Error ? error.message : String(error) }
     }

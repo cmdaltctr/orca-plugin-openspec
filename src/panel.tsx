@@ -36,6 +36,32 @@ const REQUEST = { timeoutMs: 30_000 }
 const snapshot = atom<ChangesSnapshot | null>(null)
 const problem = atom<string | null>(null)
 const notice = atom<string | null>(null)
+/** How long a message stays; tests shorten it. */
+export const noticeTiming = { ms: 5_000 }
+let noticeTimer: ReturnType<typeof setTimeout> | undefined
+
+/** Shows a short message that goes away by itself after a few seconds. */
+function showNotice(text: string | null): void {
+  clearTimeout(noticeTimer)
+  set(notice, text)
+  if (text) {
+    noticeTimer = setTimeout(() => set(notice, null), noticeTiming.ms)
+  }
+}
+
+/** The message line with an x to close it now. */
+function Notice() {
+  const text = read(notice)
+  if (!text) {
+    return null
+  }
+  return (
+    <Row gap="xs" align="start" justify="between">
+      <Text muted>{text}</Text>
+      <IconButton icon="x" label="Dismiss message" tooltip="Dismiss" variant="ghost" size="xs" onPress={() => showNotice(null)} />
+    </Row>
+  )
+}
 const agentOptions = atom<{ value: string; label: string }[]>([])
 const agentChoice = atom('')
 /** Workspace id of the view on show; '' follows the focused workspace. */
@@ -81,9 +107,9 @@ async function apply(view: WorkspaceView, change: ChangeRow, task?: string): Pro
       { workspaceId: view.workspaceId, changeName: change.name, terminalId: read(agentChoice), ...(task ? { task } : {}) },
       REQUEST
     )
-    set(notice, result.message)
+    showNotice(result.message)
   } catch (error) {
-    set(notice, error instanceof Error ? error.message : String(error))
+    showNotice(error instanceof Error ? error.message : String(error))
   }
 }
 
@@ -116,14 +142,14 @@ async function toggleLaunch(key: string): Promise<void> {
 async function launch(view: WorkspaceView, change: ChangeRow, agent: string): Promise<void> {
   try {
     const result = await plugin.request('change.launch', { workspaceId: view.workspaceId, changeName: change.name, agent }, REQUEST)
-    set(notice, result.message)
+    showNotice(result.message)
     if (result.sent) {
       set(launchOpen, '')
       // A new agent here makes Apply usable; agent.status.changed may come later.
       void loadAgents()
     }
   } catch (error) {
-    set(notice, error instanceof Error ? error.message : String(error))
+    showNotice(error instanceof Error ? error.message : String(error))
   }
 }
 
@@ -150,7 +176,7 @@ async function chooseFile(ref: ChangeRef, path: string): Promise<void> {
       set(fileText, text ?? '')
     }
   } catch (error) {
-    set(notice, error instanceof Error ? error.message : String(error))
+    showNotice(error instanceof Error ? error.message : String(error))
   }
 }
 
@@ -167,7 +193,7 @@ async function openFiles(ref: ChangeRef): Promise<void> {
       await chooseFile(ref, listed[0])
     }
   } catch (error) {
-    set(notice, error instanceof Error ? error.message : String(error))
+    showNotice(error instanceof Error ? error.message : String(error))
   }
 }
 
@@ -181,14 +207,14 @@ async function save(ref: ChangeRef): Promise<void> {
   const text = read(draft)
   try {
     const result = await plugin.request('file.write', { ...ref, path, text }, REQUEST)
-    set(notice, result.message)
+    showNotice(result.message)
     if (result.ok) {
       set(fileText, text)
       set(editing, false)
       void load()
     }
   } catch (error) {
-    set(notice, error instanceof Error ? error.message : String(error))
+    showNotice(error instanceof Error ? error.message : String(error))
   }
 }
 
@@ -496,10 +522,10 @@ async function setOrder(view: WorkspaceView, change: ChangeRow, value: string): 
   try {
     const order = value === 'auto' ? null : Number(value)
     const result = await plugin.request('change.order', { workspaceId: view.workspaceId, changeName: change.name, order }, REQUEST)
-    set(notice, result.message)
+    showNotice(result.message)
     await load()
   } catch (error) {
-    set(notice, error instanceof Error ? error.message : String(error))
+    showNotice(error instanceof Error ? error.message : String(error))
   }
 }
 
@@ -519,9 +545,9 @@ async function setPin(view: WorkspaceView, change: ChangeRow): Promise<void> {
   }
   try {
     const result = await plugin.request('change.pin', { workspaceId: view.workspaceId, changeName: change.name, pin }, REQUEST)
-    set(notice, result.message)
+    showNotice(result.message)
   } catch (error) {
-    set(notice, error instanceof Error ? error.message : String(error))
+    showNotice(error instanceof Error ? error.message : String(error))
   }
   await load()
 }
@@ -838,7 +864,7 @@ export default function Panel() {
   if (open && !isLive(open)) {
     return (
       <Stack gap="md">
-        {read(notice) ? <Text muted>{read(notice)}</Text> : null}
+        <Notice />
         <FileView target={open} />
       </Stack>
     )
@@ -855,7 +881,7 @@ export default function Panel() {
   if (open && openView && openRow) {
     return (
       <Stack gap="md">
-        {read(notice) ? <Text muted>{read(notice)}</Text> : null}
+        <Notice />
         <FileView target={open} view={openView} change={openRow} />
       </Stack>
     )
@@ -864,13 +890,20 @@ export default function Panel() {
     <Stack gap="md">
       <Row justify="between">
         <Heading>OpenSpec</Heading>
-        <Button variant="ghost" icon="refresh" onPress={() => void load()}>
+        <Button
+          variant="ghost"
+          icon="refresh"
+          onPress={() => {
+            showNotice(null)
+            void load()
+          }}
+        >
           Refresh
         </Button>
       </Row>
       {read(problem) ? <Text tone="danger">{read(problem)}</Text> : null}
       {current?.problem ? <EmptyState icon="info" title="No project to show" description={current.problem} /> : null}
-      {read(notice) ? <Text muted>{read(notice)}</Text> : null}
+      <Notice />
       {tabs.length > 1 ? (
         <Tabs label="Board scope" value={shown} onChange={(value) => set(scope, value)}>
           {tabs.map((tab) => (
