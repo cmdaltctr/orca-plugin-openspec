@@ -45,7 +45,9 @@ Needs Orca 1.4.259 or newer.
   Complete. Pinned cards stay at the top of the filtered list.
   You can open any change. Apply, Apply from here and Start agent & apply work on any listed worktree.
 - **Apply.** Pick an agent terminal and press Apply on a Ready or In progress change. The plugin types
-  `/openspec-apply-change <change>` (`$openspec-apply-change <change>` for Codex) into that terminal,
+  `/openspec-apply-change <change>` (`$openspec-apply-change <change>` for Codex) into that terminal.
+  If the agent's worktree has only OpenSpec 1.x commands and no apply skill, it types the old
+  `/opsx:apply <change>` (Claude Code) or `/opsx-apply <change>` (OpenCode) instead. The command is
   followed by one line that asks the agent to search project memory first and save decisions, if it has a memory tool or skill. The agent list covers
   the focused worktree only, so the agent always runs here; see Apply from here for a sibling's change.
 - **Start agent & apply.** Each Ready or In progress card has this button, in the focused worktree and

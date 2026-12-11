@@ -9,6 +9,8 @@ export interface Io extends Files {
   write(path: string, text: string): Promise<void>
   /** Absolute git common directory of a checkout: the same for a repo and all its worktrees. Null outside git. */
   gitCommonDir(cwd: string): Promise<string | null>
+  /** The user's home folder, where global agent skills live. */
+  home: string
 }
 
 /** One row of the host's `workspace.list`. */
@@ -34,14 +36,48 @@ export interface Elsewhere {
  * The text that starts apply: the `openspec-apply-change` skill. Codex calls skills with `$`; other agents with `/`.
  * With `elsewhere`, the agent runs in the focused worktree and must do the work in that sibling's folder.
  */
-export function applyCommand(agentKind: string | null, changeName: string, task?: string, elsewhere?: Elsewhere): string {
-  const command = agentKind?.toLowerCase().includes('codex') ? '$openspec-apply-change' : '/openspec-apply-change'
+export function applyCommand(
+  agentKind: string | null,
+  changeName: string,
+  task?: string,
+  elsewhere?: Elsewhere,
+  legacy?: string | null
+): string {
+  const command = legacy ?? (agentKind?.toLowerCase().includes('codex') ? '$openspec-apply-change' : '/openspec-apply-change')
   const scope = task ? ` Do only this task, then tick it in tasks.md: "${task}".` : ''
   // The skill looks for the change in this checkout, which often has a same-named copy, so the full path comes first.
   const where = elsewhere
     ? ` The change is ${elsewhere.path}/openspec/changes/${changeName}, not this checkout's openspec/changes/${changeName}. This change lives in another worktree: ${elsewhere.path} (branch ${elsewhere.branch ?? 'none'}). Do all reading, edits, openspec commands, tests and commits in that folder, never in this checkout.`
     : ''
   return `${command} ${changeName}${where}${scope} ${MEMORY_NOTE}`
+}
+
+const APPLY_SKILL = 'openspec-apply-change'
+
+/** OpenSpec 1.x apply command files, which a commands-only install has instead of the skill. */
+const LEGACY = [
+  { agent: 'claude', file: '.claude/commands/opsx/apply.md', command: '/opsx:apply', skills: ['.claude/skills'] },
+  { agent: 'opencode', file: '.opencode/commands/opsx-apply.md', command: '/opsx-apply', skills: ['.opencode/skills', '.config/opencode/skills'] }
+]
+
+/**
+ * The OpenSpec 1.x command to send instead of the skill, or null for the skill.
+ * Only when `worktree` (where the agent runs) has the agent's 1.x command file and no apply skill is found
+ * in the project or home skill folders. OpenSpec 2.x installs skills only, so it always gets the skill.
+ */
+export async function legacyStart(io: Io, worktree: string, agentKind: string | null): Promise<string | null> {
+  const kind = agentKind?.toLowerCase() ?? ''
+  const legacy = LEGACY.find((l) => kind.includes(l.agent))
+  if (!legacy || (await io.text(`${worktree}/${legacy.file}`)) === null) {
+    return null
+  }
+  const folders = ['.agents/skills', ...legacy.skills].flatMap((dir) => [`${worktree}/${dir}`, `${io.home}/${dir}`])
+  for (const folder of folders) {
+    if (((await io.list(folder)) ?? []).includes(APPLY_SKILL)) {
+      return null
+    }
+  }
+  return legacy.command
 }
 
 /** Orca names the machine it runs on `local`; SSH and paired hosts have other ids. */
@@ -238,7 +274,11 @@ export function register(orca: OrcaWorkerApi, io: Io): void {
       return { sent: false, message: 'The folder of that worktree is not known' }
     }
     const elsewhere = view.focused || !siblingPath ? undefined : { path: siblingPath, branch: view.branch }
-    const text = applyCommand(agent.agent, changeName, task, elsewhere)
+    // The agent runs in the focused worktree, so its skills and commands decide what to type.
+    const here = last?.views.find((v) => v.focused)
+    const herePath = here ? paths.get(here.workspaceId) : undefined
+    const legacy = herePath ? await legacyStart(io, herePath, agent.agent) : null
+    const text = applyCommand(agent.agent, changeName, task, elsewhere, legacy)
     const { accepted } = await orca.host.call('terminal.sendText', { terminalId, text, enter: true })
     return { sent: accepted, message: accepted ? `Sent ${text}` : 'Orca did not accept the text' }
   })
@@ -268,7 +308,9 @@ export function register(orca: OrcaWorkerApi, io: Io): void {
       if (!(await knownAgents()).includes(agent)) {
         return { sent: false, message: `${agent} is not in Orca's session history` }
       }
-      const prompt = applyCommand(agent, changeName)
+      // The new agent runs in the change's own worktree.
+      const worktree = paths.get(workspaceId)
+      const prompt = applyCommand(agent, changeName, undefined, undefined, worktree ? await legacyStart(io, worktree, agent) : null)
       await orca.host.call('agent.launch', { workspaceId, agent, prompt })
       return { sent: true, message: `Started ${agent} in ${view.folder}: ${prompt}` }
     } catch (error) {

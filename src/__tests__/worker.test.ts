@@ -1,5 +1,5 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { applyCommand, register, type Io } from '../handlers'
+import { applyCommand, legacyStart, register, type Io } from '../handlers'
 
 // Orca reports local workspaces with hostId "local" (seen in a real run), not null.
 const WORKSPACES = [
@@ -37,14 +37,17 @@ const TASKS: Record<string, string> = {
 }
 
 const written: Record<string, string> = {}
+/** Agent skill and command files a test puts on disk; each test that uses it clears it first. */
+const installed: Record<string, string> = {}
 const io: Io = {
+  home: '/home/u',
   write: async (path, text) => {
     written[path] = text
   },
   gitCommonDir: async (cwd) => COMMON[cwd] ?? null,
-  text: async (path) => written[path] ?? TASKS[path] ?? null,
+  text: async (path) => written[path] ?? installed[path] ?? TASKS[path] ?? null,
   list: async (path) => {
-    const names = Object.keys(TASKS)
+    const names = [...Object.keys(TASKS), ...Object.keys(installed)]
       .filter((p) => p.startsWith(`${path}/`))
       .map((p) => p.slice(path.length + 1).split('/')[0])
     return names.length > 0 ? [...new Set(names)] : null
@@ -350,4 +353,93 @@ test('applyCommand picks the skill prefix of the agent and asks for project memo
   assert.match(applyCommand(null, 'x'), /^\/openspec-apply-change x /)
   assert.match(applyCommand('claude', 'x'), /search project memory/)
   assert.equal(applyCommand('claude', 'x').includes('omms'), false)
+})
+
+/** Puts only these agent files on disk. */
+const install = (...files: string[]) => {
+  for (const path of Object.keys(installed)) {
+    delete installed[path]
+  }
+  for (const path of files) {
+    installed[path] = ''
+  }
+}
+
+const CLAUDE_COMMAND = '.claude/commands/opsx/apply.md'
+const OPENCODE_COMMAND = '.opencode/commands/opsx-apply.md'
+const SKILL_FILE = 'openspec-apply-change/SKILL.md'
+
+test('legacyStart keeps the skill unless the worktree has only the OpenSpec 1.x command', async () => {
+  // OpenSpec 2.x: skills only, in the project or in the home folder.
+  install(`/p/omrs/.agents/skills/${SKILL_FILE}`)
+  assert.equal(await legacyStart(io, '/p/omrs', 'claude'), null)
+  install()
+  assert.equal(await legacyStart(io, '/p/omrs', 'claude'), null)
+  // OpenSpec 1.x commands only: the old command.
+  install(`/p/omrs/${CLAUDE_COMMAND}`)
+  assert.equal(await legacyStart(io, '/p/omrs', 'claude'), '/opsx:apply')
+  install(`/p/omrs/${OPENCODE_COMMAND}`)
+  assert.equal(await legacyStart(io, '/p/omrs', 'opencode'), '/opsx-apply')
+  // The command of another agent does not count.
+  install(`/p/omrs/${OPENCODE_COMMAND}`)
+  assert.equal(await legacyStart(io, '/p/omrs', 'claude'), null)
+  // Command and skill both installed (OpenSpec 1.x "both"): the skill, wherever it lives.
+  for (const skill of [
+    `/p/omrs/.agents/skills/${SKILL_FILE}`,
+    `/p/omrs/.claude/skills/${SKILL_FILE}`,
+    `/home/u/.agents/skills/${SKILL_FILE}`,
+    `/home/u/.claude/skills/${SKILL_FILE}`
+  ]) {
+    install(`/p/omrs/${CLAUDE_COMMAND}`, skill)
+    assert.equal(await legacyStart(io, '/p/omrs', 'claude'), null, skill)
+  }
+  install(`/p/omrs/${OPENCODE_COMMAND}`, `/p/omrs/.opencode/skills/${SKILL_FILE}`)
+  assert.equal(await legacyStart(io, '/p/omrs', 'opencode'), null)
+  install(`/p/omrs/${OPENCODE_COMMAND}`, `/home/u/.config/opencode/skills/${SKILL_FILE}`)
+  assert.equal(await legacyStart(io, '/p/omrs', 'opencode'), null)
+  // Codex always gets the skill.
+  install(`/p/omrs/${CLAUDE_COMMAND}`, `/p/omrs/${OPENCODE_COMMAND}`)
+  assert.equal(await legacyStart(io, '/p/omrs', 'codex'), null)
+  install()
+})
+
+test('Apply sends the old command when the agent worktree has only OpenSpec 1.x commands', async () => {
+  for (const path of Object.keys(written)) {
+    delete written[path]
+  }
+  // Focused on main, where t1 (claude) runs. Only main's files count, not the sibling's.
+  install(`/p/omrs/${CLAUDE_COMMAND}`, `/p/omrs-v3/.claude/skills/${SKILL_FILE}`)
+  const host = focus('main', 'omrs')
+  const worker = await mount(host)
+  await worker.request('changes.get')
+  assert.equal((await worker.request('change.apply', { workspaceId: 'w-v3', changeName: 'alpha', terminalId: 't1' })).sent, true)
+  assert.match((host.callsOf('terminal.sendText') as { text: string }[])[0]?.text ?? '', /^\/opsx:apply alpha .*\/p\/omrs-v3/)
+  // With the skill installed too, the skill.
+  install(`/p/omrs/${CLAUDE_COMMAND}`, `/p/omrs/.claude/skills/${SKILL_FILE}`)
+  await worker.request('change.apply', { workspaceId: 'w-v3', changeName: 'alpha', terminalId: 't1' })
+  assert.match((host.callsOf('terminal.sendText') as { text: string }[])[1]?.text ?? '', /^\/openspec-apply-change alpha /)
+  install()
+  await worker.deactivate()
+})
+
+test('Start agent & apply sends the old command when the change worktree has only OpenSpec 1.x commands', async () => {
+  for (const path of Object.keys(written)) {
+    delete written[path]
+  }
+  // The new agent runs in omrs-v3, so omrs-v3's files count, not main's.
+  install(`/p/omrs-v3/${CLAUDE_COMMAND}`, `/p/omrs/.claude/skills/${SKILL_FILE}`)
+  const host = withHistory(SESSIONS)
+  const worker = await mount(host)
+  await worker.request('changes.get')
+  assert.equal((await worker.request('change.launch', { workspaceId: 'w-v3', changeName: 'alpha', agent: 'claude' })).sent, true)
+  assert.match((host.callsOf('agent.launch') as { prompt: string }[])[0]?.prompt ?? '', /^\/opsx:apply alpha /)
+  // Codex keeps its skill.
+  await worker.request('change.launch', { workspaceId: 'w-v3', changeName: 'alpha', agent: 'codex' })
+  assert.match((host.callsOf('agent.launch') as { prompt: string }[])[1]?.prompt ?? '', /^\$openspec-apply-change alpha /)
+  // A public OpenSpec 2.x install: skills only.
+  install(`/p/omrs-v3/.agents/skills/${SKILL_FILE}`, `/p/omrs-v3/.claude/skills/${SKILL_FILE}`)
+  await worker.request('change.launch', { workspaceId: 'w-v3', changeName: 'alpha', agent: 'claude' })
+  assert.match((host.callsOf('agent.launch') as { prompt: string }[])[2]?.prompt ?? '', /^\/openspec-apply-change alpha /)
+  install()
+  await worker.deactivate()
 })
