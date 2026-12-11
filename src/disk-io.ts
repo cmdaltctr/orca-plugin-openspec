@@ -1,14 +1,12 @@
 // The real disk and git. Tests use a stand-in Io instead.
 import { execFile } from 'node:child_process'
 import { readdir, readFile, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import type { Io } from './handlers'
 
 // Orca can start with a short PATH, so add the usual Homebrew locations for `git`.
 const PATH = `${process.env.PATH ?? ''}:/opt/homebrew/bin:/usr/local/bin`
 
 export const realIo: Io = {
-  home: homedir(),
   list: async (path) => {
     try {
       return await readdir(path)

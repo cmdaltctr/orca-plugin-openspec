@@ -9,8 +9,6 @@ export interface Io extends Files {
   write(path: string, text: string): Promise<void>
   /** Absolute git common directory of a checkout: the same for a repo and all its worktrees. Null outside git. */
   gitCommonDir(cwd: string): Promise<string | null>
-  /** The user's home folder, where global agent skills live. */
-  home: string
 }
 
 /** One row of the host's `workspace.list`. */
@@ -52,32 +50,24 @@ export function applyCommand(
   return `${command} ${changeName}${where}${scope} ${MEMORY_NOTE}`
 }
 
-const APPLY_SKILL = 'openspec-apply-change'
-
-/** OpenSpec 1.x apply command files, which a commands-only install has instead of the skill. */
+/**
+ * OpenSpec 1.x apply command of each agent (by Orca agent kind) and the project file that installs it.
+ * OpenSpec 2.x deletes these files when it installs its skills, so a file that is still there means the command works.
+ */
 const LEGACY = [
-  { agent: 'claude', file: '.claude/commands/opsx/apply.md', command: '/opsx:apply', skills: ['.claude/skills'] },
-  { agent: 'opencode', file: '.opencode/commands/opsx-apply.md', command: '/opsx-apply', skills: ['.opencode/skills', '.config/opencode/skills'] }
+  { agent: 'claude', file: '.claude/commands/opsx/apply.md', command: '/opsx:apply' },
+  { agent: 'opencode', file: '.opencode/commands/opsx-apply.md', command: '/opsx-apply' },
+  { agent: 'gemini', file: '.gemini/commands/opsx/apply.toml', command: '/opsx:apply' },
+  { agent: 'cursor', file: '.cursor/commands/opsx-apply.md', command: '/opsx-apply' },
+  { agent: 'qwen', file: '.qwen/commands/opsx-apply.md', command: '/opsx-apply' },
+  { agent: 'copilot', file: '.github/prompts/opsx-apply.prompt.md', command: '/opsx-apply' }
 ]
 
-/**
- * The OpenSpec 1.x command to send instead of the skill, or null for the skill.
- * Only when `worktree` (where the agent runs) has the agent's 1.x command file and no apply skill is found
- * in the project or home skill folders. OpenSpec 2.x installs skills only, so it always gets the skill.
- */
-export async function legacyStart(io: Io, worktree: string, agentKind: string | null): Promise<string | null> {
+/** The OpenSpec 1.x command to send instead of the skill when `worktree` (where the agent runs) has it; else null. */
+export async function legacyStart(io: Files, worktree: string, agentKind: string | null): Promise<string | null> {
   const kind = agentKind?.toLowerCase() ?? ''
   const legacy = LEGACY.find((l) => kind.includes(l.agent))
-  if (!legacy || (await io.text(`${worktree}/${legacy.file}`)) === null) {
-    return null
-  }
-  const folders = ['.agents/skills', ...legacy.skills].flatMap((dir) => [`${worktree}/${dir}`, `${io.home}/${dir}`])
-  for (const folder of folders) {
-    if (((await io.list(folder)) ?? []).includes(APPLY_SKILL)) {
-      return null
-    }
-  }
-  return legacy.command
+  return legacy && (await io.text(`${worktree}/${legacy.file}`)) !== null ? legacy.command : null
 }
 
 /** Orca names the machine it runs on `local`; SSH and paired hosts have other ids. */
