@@ -31,13 +31,13 @@ export interface Elsewhere {
 }
 
 /**
- * The text that starts apply. Claude Code writes `/opsx:apply`; other agents write `/opsx-apply`.
+ * The text that starts apply: the `openspec-apply-change` skill. Codex calls skills with `$`; other agents with `/`.
  * With `elsewhere`, the agent runs in the focused worktree and must do the work in that sibling's folder.
  */
 export function applyCommand(agentKind: string | null, changeName: string, task?: string, elsewhere?: Elsewhere): string {
-  const command = agentKind?.toLowerCase().includes('claude') ? '/opsx:apply' : '/opsx-apply'
+  const command = agentKind?.toLowerCase().includes('codex') ? '$openspec-apply-change' : '/openspec-apply-change'
   const scope = task ? ` Do only this task, then tick it in tasks.md: "${task}".` : ''
-  // The slash command looks for the change in this checkout, which often has a same-named copy, so the full path comes first.
+  // The skill looks for the change in this checkout, which often has a same-named copy, so the full path comes first.
   const where = elsewhere
     ? ` The change is ${elsewhere.path}/openspec/changes/${changeName}, not this checkout's openspec/changes/${changeName}. This change lives in another worktree: ${elsewhere.path} (branch ${elsewhere.branch ?? 'none'}). Do all reading, edits, openspec commands, tests and commits in that folder, never in this checkout.`
     : ''

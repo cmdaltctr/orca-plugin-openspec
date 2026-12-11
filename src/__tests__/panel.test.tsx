@@ -35,7 +35,7 @@ const host = () =>
       'file.write': () => ({ ok: true, message: 'Saved tasks.md' }),
       'changes.get': () => snapshot, 'change.apply': (input) => {
         applied.push(input)
-        return { sent: true, message: 'Sent /opsx:apply ready-one' }
+        return { sent: true, message: 'Sent /openspec-apply-change ready-one' }
       } },
     results: {
       'agents.list': () => ({
@@ -280,7 +280,7 @@ test('Apply sends the change to the single listed agent', async () => {
   const h = host()
   const view = await mount(panel, { host: h })
   await view.press({ text: 'Apply' })
-  assert.ok(view.find({ text: 'Sent /opsx:apply ready-one' }))
+  assert.ok(view.find({ text: 'Sent /openspec-apply-change ready-one' }))
   assert.deepEqual(view.refusals, [])
   await view.unmount()
 })
@@ -359,7 +359,7 @@ test('the Todo tab shows each unticked task as a card with its own Apply', async
   applied.length = 0
   await view.press(cards[cards.length - 1])
   assert.equal(applied[0]?.task, 'one')
-  assert.ok(view.find({ text: 'Sent /opsx:apply ready-one' }))
+  assert.ok(view.find({ text: 'Sent /openspec-apply-change ready-one' }))
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
   await view.unmount()
@@ -441,7 +441,7 @@ test('a sibling card has Apply from here, which sends the change to the agent pi
       'changes.get': () => sibling,
       'change.apply': (input) => {
         sent.push(input)
-        return { sent: true, message: 'Sent /opsx:apply add-maps' }
+        return { sent: true, message: 'Sent /openspec-apply-change add-maps' }
       }
     },
     results: {
@@ -454,7 +454,7 @@ test('a sibling card has Apply from here, which sends the change to the agent pi
   assert.ok(view.find({ label: 'Send to agent' }))
   await view.press({ text: 'Apply from here' })
   assert.deepEqual(sent, [{ workspaceId: 'w-maps', changeName: 'add-maps', terminalId: 't-main' }])
-  assert.ok(view.find({ text: 'Sent /opsx:apply add-maps' }))
+  assert.ok(view.find({ text: 'Sent /openspec-apply-change add-maps' }))
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
   await view.unmount()

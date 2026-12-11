@@ -183,11 +183,11 @@ test('apply types the command only for a ready or in-progress change of the focu
   assert.equal((await askTask('invented')).sent, false)
   assert.equal(host.callsOf('terminal.sendText').length, 1)
   assert.equal((await askTask('b')).sent, true)
-  assert.match(host.callsOf('terminal.sendText')[1]?.text ?? '', /^\/opsx:apply alpha .*"b".*search project memory/)
+  assert.match(host.callsOf('terminal.sendText')[1]?.text ?? '', /^\/openspec-apply-change alpha .*"b".*search project memory/)
   const [sent] = host.callsOf('terminal.sendText')
   assert.equal(sent?.terminalId, 't1')
   assert.equal(sent?.enter, true)
-  assert.match(sent?.text ?? '', /^\/opsx:apply alpha .*search project memory/)
+  assert.match(sent?.text ?? '', /^\/openspec-apply-change alpha .*search project memory/)
   await worker.deactivate()
 })
 
@@ -319,7 +319,7 @@ test('change.launch starts a used agent in the change worktree, a sibling too, w
   const [started] = host.callsOf('agent.launch') as { workspaceId: string; agent: string; prompt: string }[]
   assert.equal(started?.workspaceId, 'w-v3')
   assert.equal(started?.agent, 'codex')
-  assert.match(started?.prompt ?? '', /^\/opsx-apply alpha .*search project memory/)
+  assert.match(started?.prompt ?? '', /^\$openspec-apply-change alpha .*search project memory/)
   await worker.deactivate()
 })
 
@@ -335,7 +335,7 @@ test('apply from main sends a sibling change to the agent here, told to work in 
   assert.equal((await worker.request('change.apply', { workspaceId: 'w-v3', changeName: 'alpha', terminalId: 't1' })).sent, true)
   const [sent] = host.callsOf('terminal.sendText') as { terminalId: string; text: string }[]
   assert.equal(sent?.terminalId, 't1')
-  assert.match(sent?.text ?? '', /^\/opsx:apply alpha .*\/p\/omrs-v3 \(branch v3\).*never in this checkout/)
+  assert.match(sent?.text ?? '', /^\/openspec-apply-change alpha .*\/p\/omrs-v3 \(branch v3\).*never in this checkout/)
   // The change folder is named in full, and a same-named copy here is ruled out.
   assert.match(sent?.text ?? '', /\/p\/omrs-v3\/openspec\/changes\/alpha\b.*not this checkout's openspec\/changes\/alpha/)
   // A change of the focused worktree names no other folder.
@@ -343,10 +343,11 @@ test('apply from main sends a sibling change to the agent here, told to work in 
   await worker.deactivate()
 })
 
-test('applyCommand picks the slash style of the agent and asks for project memory', () => {
-  assert.match(applyCommand('claude', 'x'), /^\/opsx:apply x /)
-  assert.match(applyCommand('opencode', 'x'), /^\/opsx-apply x /)
-  assert.match(applyCommand(null, 'x'), /^\/opsx-apply x /)
+test('applyCommand picks the skill prefix of the agent and asks for project memory', () => {
+  assert.match(applyCommand('claude', 'x'), /^\/openspec-apply-change x /)
+  assert.match(applyCommand('codex', 'x'), /^\$openspec-apply-change x /)
+  assert.match(applyCommand('opencode', 'x'), /^\/openspec-apply-change x /)
+  assert.match(applyCommand(null, 'x'), /^\/openspec-apply-change x /)
   assert.match(applyCommand('claude', 'x'), /search project memory/)
   assert.equal(applyCommand('claude', 'x').includes('omms'), false)
 })
