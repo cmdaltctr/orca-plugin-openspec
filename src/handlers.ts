@@ -50,6 +50,12 @@ export function applyCommand(
   return `${command} ${changeName}${where}${scope} ${MEMORY_NOTE}`
 }
 
+/** The command and change name that start `text`, without the instructions after them, for the panel notice. */
+export function shortCommand(text: string, changeName: string): string {
+  // The command is one word, so the change name starts after the first space, even when the command contains it.
+  return text.slice(0, text.indexOf(' ') + 1 + changeName.length)
+}
+
 /**
  * OpenSpec 1.x apply command of each agent (by Orca agent kind) and the project file that installs it.
  * OpenSpec 2.x deletes these files when it installs its skills, so a file that is still there means the command works.
@@ -270,7 +276,7 @@ export function register(orca: OrcaWorkerApi, io: Io): void {
     const legacy = herePath ? await legacyStart(io, herePath, agent.agent) : null
     const text = applyCommand(agent.agent, changeName, task, elsewhere, legacy)
     const { accepted } = await orca.host.call('terminal.sendText', { terminalId, text, enter: true })
-    return { sent: accepted, message: accepted ? `Sent ${text}` : 'Orca did not accept the text' }
+    return { sent: accepted, message: accepted ? `Sent ${shortCommand(text, changeName)}` : 'Orca did not accept the text' }
   })
 
   /** Each agent kind of Orca's session history once, newest first. Orca lists no installed agents, so history stands in for them. */
@@ -302,7 +308,7 @@ export function register(orca: OrcaWorkerApi, io: Io): void {
       const worktree = paths.get(workspaceId)
       const prompt = applyCommand(agent, changeName, undefined, undefined, worktree ? await legacyStart(io, worktree, agent) : null)
       await orca.host.call('agent.launch', { workspaceId, agent, prompt })
-      return { sent: true, message: `Started ${agent} in ${view.folder}: ${prompt}` }
+      return { sent: true, message: `Started ${agent} in ${view.folder}` }
     } catch (error) {
       return { sent: false, message: error instanceof Error ? error.message : String(error) }
     }

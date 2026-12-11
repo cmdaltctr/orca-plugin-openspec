@@ -56,6 +56,10 @@ which Apply uses. Projects still on OpenSpec 1.x keep working with its commands;
   typed. Start agent & apply checks the same way, in the change's own worktree. The command is
   followed by one line that asks the agent to search project memory first and save decisions, if it has a memory tool or skill. The agent list covers
   the focused worktree only, so the agent always runs here; see Apply from here for a sibling's change.
+  A short "Sent ..." line confirms it and goes away after 5 seconds; press its x or Refresh to close it sooner.
+- **Agent names.** Each agent shows as its terminal title and state, e.g. "Claude Code (done)". The agent
+  CLI sets that title, so renaming the tab in Orca does not stick while the agent runs. working = busy,
+  done = idle and ready, waiting or blocked = it needs you. A new agent shows up as soon as it starts.
 - **Start agent & apply.** Each Ready or In progress card has this button, in the focused worktree and
   in siblings. Press it to open a box with an agent menu. The menu lists the agents in Orca's session
   history, newest first: the agents you have run in Orca before. Claude is picked first; the plugin
